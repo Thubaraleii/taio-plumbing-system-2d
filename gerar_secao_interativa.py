@@ -25,6 +25,7 @@ from plotly.subplots import make_subplots
 from rasterio.transform import from_bounds
 from rasterio.warp import Resampling, reproject
 from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator, griddata
+import shapely
 from shapely.geometry import LineString, Point, box
 from shapely.geometry.polygon import orient
 
@@ -155,6 +156,8 @@ PROFUNDIDADE_CAMADAS = [0.0, 350.0, 430.0, 485.0, 585.0, 854.0]
 TREND_A, TREND_B = 0.01034, -0.00025
 TREND_X0, TREND_Y0 = 592300.0, 7015058.8
 Z_REF_TILT = 1053.5  # ancora o plano em boundary(prof=350) = 703.5 (media real do contato Teresina/Serra Alta)
+import sys as _sys_itx; _sys_itx.path.insert(0, str(Path(__file__).parent))
+import intrusivas as itx  # classes das intrusivas (corpo + Alto/Baixo-Ti)
 COR_SILL = "#49B18C"
 COR_DIQUE = "#AFEC7C"  # verde escuro
 COR_QUATERNARIO = "#FFFBC2"
@@ -201,6 +204,7 @@ CORES_FORMACOES = CORES_CAMADAS + [COR_QUATERNARIO]
 CORES_FORMACOES_MAPA = dict(zip(ORDEM_FORMACOES, CORES_FORMACOES))
 CORES_FORMACOES_MAPA["Soleira"] = COR_SILL
 CORES_FORMACOES_MAPA["Dique"] = COR_DIQUE
+CORES_FORMACOES_MAPA.update(itx.COR_ROTULO)
 
 
 def montar_elevador():
@@ -329,8 +333,8 @@ def projetar_km(linha, itens, lim, ix=1, iy=2):
     return out
 
 
-def amostrar_linha(cx_linha, cy_linha, dx, dy, s_vals, elevacao, sill_geom, dique_geom):
-    return amostrar_xy(cx_linha + s_vals * dx, cy_linha + s_vals * dy, s_vals, elevacao, sill_geom, dique_geom)
+def amostrar_linha(cx_linha, cy_linha, dx, dy, s_vals, elevacao, corpos):
+    return amostrar_xy(cx_linha + s_vals * dx, cy_linha + s_vals * dy, s_vals, elevacao, corpos)
 
 
 def rosa_8(dx, dy):
@@ -383,12 +387,11 @@ def refinar_amostras(xs, ys, s_vals, *geoms):
     return np.array([q.x for q in pts]), np.array([q.y for q in pts]), s_vals[0] + dn
 
 
-def amostrar_xy(xs, ys, s_vals, elevacao, sill_geom, dique_geom):
-    xs, ys, s_vals = refinar_amostras(xs, ys, s_vals, sill_geom, dique_geom)
+def amostrar_xy(xs, ys, s_vals, elevacao, corpos):
+    xs, ys, s_vals = refinar_amostras(xs, ys, s_vals, *corpos.values())
     dists = (s_vals - s_vals[0]) / 1000
     terreno = np.array([elevacao(x, y) for x, y in zip(xs, ys)])
-    dentro_sill = np.array([sill_geom.contains(Point(x, y)) for x, y in zip(xs, ys)])
-    dentro_dique = np.array([dique_geom.contains(Point(x, y)) for x, y in zip(xs, ys)])
+    dentro = {ch: shapely.contains_xy(g, xs, ys) for ch, g in corpos.items()}
 
     # contato 0 = sempre o relevo real (Teresina afloraria sempre no seu
     # lugar); contatos > 0 sao planos inclinados, erodidos pelo relevo real
@@ -406,8 +409,9 @@ def amostrar_xy(xs, ys, s_vals, elevacao, sill_geom, dique_geom):
     # erosao usado pra desenhar essa camada) em vez de espessura fixa -- nunca
     # mais fino que ESPESSURA_MINIMA_SILL onde a Serra Alta fica rasa demais.
     base_sill = np.minimum(contatos[1], terreno - ESPESSURA_MINIMA_SILL)
-    dados["sill"] = banda_toself(dists, terreno, base_sill, dentro_sill)
-    dados["dique"] = banda_toself(dists, terreno, np.full_like(terreno, BASE_Z_ABSOLUTA), dentro_dique)
+    for ch, _, _, grupo, _ in itx.CLASSES:
+        base = base_sill if grupo == "Soleira" else np.full_like(terreno, BASE_Z_ABSOLUTA)
+        dados[ch] = banda_toself(dists, terreno, base, dentro.get(ch, np.zeros(len(xs), bool)))
     dados["terreno"] = (dists, terreno)
     dados["linha_mapa"] = (np.array([xs[0], xs[-1]]), np.array([ys[0], ys[-1]]))
     return dados
@@ -463,19 +467,19 @@ def calcular_cruzamentos(xs, ys, gdf, sindex, elevacao):
 
 
 _CHAVES_CAMADAS = [f"camada{k}" for k in range(len(PROFUNDIDADE_CAMADAS) - 1)]
-ORDEM_TRACES = ["linha_mapa"] + _CHAVES_CAMADAS + ["quaternario", "sill", "dique", "terreno"]
+ORDEM_TRACES = ["linha_mapa"] + _CHAVES_CAMADAS + ["quaternario"] + itx.CHAVES + ["terreno"]
 CORES_TRACES = {chave: CORES_CAMADAS[k] for k, chave in enumerate(_CHAVES_CAMADAS)}
-CORES_TRACES.update({"quaternario": COR_QUATERNARIO, "sill": COR_SILL, "dique": COR_DIQUE})
+CORES_TRACES.update({"quaternario": COR_QUATERNARIO, **dict(zip(itx.CHAVES, itx.CORES))})
 NOMES_TRACES = {chave: NOMES_CAMADAS[k] for k, chave in enumerate(_CHAVES_CAMADAS)}
 NOMES_TRACES.update({
-    "quaternario": "Depósito quaternário", "sill": "Soleira", "dique": "Dique",
+    "quaternario": "Depósito quaternário", **dict(zip(itx.CHAVES, itx.ROTULOS)),
 })
 # ordem estratigrafica da legenda, igual ao 3D (gerar_visualizador_3d.py): deposito
 # quaternario, depois sill/dique, depois as 5 formacoes sedimentares reais.
 # ordem da legenda: ponto (localidades) -> linha (rios/estradas) -> poligono
 # (deposito/soleira/dique/formacoes), ranks 1-3 reservados pros dois primeiros
 # grupos (ver LEGENDRANK_OSM mais abaixo).
-LEGENDRANK_TRACES = {"quaternario": 4, "sill": 5, "dique": 6}
+LEGENDRANK_TRACES = {"quaternario": 4, **{ch: 5 + i / 10 for i, ch in enumerate(itx.CHAVES)}}
 LEGENDRANK_TRACES.update({chave: 7 + k for k, chave in enumerate(_CHAVES_CAMADAS)})
 LEGENDRANK_OSM = {"lugares": 1, "rios": 2, "estradas": 3}
 
@@ -495,7 +499,7 @@ def malha_cortina(xs, ys, topo, base):
     return dict(x=np.concatenate([xs, xs]), y=np.concatenate([ys, ys]), z=np.concatenate([z_t, z_b]), i=i_, j=j_, k=k_)
 
 
-def montar_fig_3d(tracados, elevacao, sill_geom, dique_geom, mx, my, mz):
+def montar_fig_3d(tracados, elevacao, corpos, mx, my, mz):
     """Vista 3D: as 4 secoes fixas (A-D) em pe, como cortes de um diagrama de cortina,
     sobre o relevo (translucido). Mesmas unidades/cores da secao 2D."""
     fig = go.Figure()
@@ -512,13 +516,15 @@ def montar_fig_3d(tracados, elevacao, sill_geom, dique_geom, mx, my, mz):
         vistos.add(nome)
 
     for info in tracados:
-        xs, ys, _ = refinar_amostras(info["xs"], info["ys"], info["s_vals"], sill_geom, dique_geom)
+        xs, ys, _ = refinar_amostras(info["xs"], info["ys"], info["s_vals"], *corpos.values())
         terreno = np.array([elevacao(x, y) for x, y in zip(xs, ys)])
         tilt = Z_REF_TILT + TREND_A * (xs - TREND_X0) + TREND_B * (ys - TREND_Y0)
         contatos = [terreno if m == 0 else np.minimum(tilt - PROFUNDIDADE_CAMADAS[m], terreno)
                     for m in range(len(PROFUNDIDADE_CAMADAS))]
-        dentro_sill = np.array([sill_geom.contains(Point(x, y)) for x, y in zip(xs, ys)])
-        dentro_dique = np.array([dique_geom.contains(Point(x, y)) for x, y in zip(xs, ys)])
+        dentro = {ch: shapely.contains_xy(g, xs, ys) for ch, g in corpos.items()}
+        _vazio = np.zeros(len(xs), bool)
+        dentro_sill = np.logical_or.reduce([_vazio] + [m for ch, m in dentro.items() if ch.split("_")[0] in ("soleira", "finger")])
+        dentro_dique = np.logical_or.reduce([_vazio] + [m for ch, m in dentro.items() if ch.startswith("dique")])
         base_sill = np.minimum(contatos[1], terreno - ESPESSURA_MINIMA_SILL)
         # "erase" do sedimentar: soleira ocupa terreno -> base (camadas acima somem); dique remove todas as camadas
         contatos = [np.where(dentro_dique, np.nan, np.where(dentro_sill, np.minimum(c, base_sill), c)) for c in contatos]
@@ -526,8 +532,10 @@ def montar_fig_3d(tracados, elevacao, sill_geom, dique_geom, mx, my, mz):
             add(nome, malha_cortina(xs, ys, contatos[k], contatos[k + 1]), CORES_CAMADAS[k])
         quat = np.where(terreno <= QUATERNARIO_LIMIAR, terreno, np.nan)
         add("Depósito quaternário", malha_cortina(xs, ys, quat, quat - QUATERNARIO_ESPESSURA), COR_QUATERNARIO)
-        add("Soleira", malha_cortina(xs, ys, np.where(dentro_sill, terreno, np.nan), base_sill), COR_SILL)
-        add("Dique", malha_cortina(xs, ys, np.where(dentro_dique, terreno, np.nan), np.full_like(terreno, -300.0)), COR_DIQUE)
+        for ch, _, rot, grupo, cor in itx.CLASSES:
+            m = dentro.get(ch, _vazio)
+            base = base_sill if grupo == "Soleira" else np.full_like(terreno, -300.0)
+            add(rot, malha_cortina(xs, ys, np.where(m, terreno, np.nan), base), cor)
         letra = info["nome"].split()[1]
         fig.add_trace(go.Scatter3d(
             x=xs, y=ys, z=terreno + 6, mode="lines+text", line=dict(color="#FFFFFF", width=4),
@@ -552,8 +560,9 @@ def montar_fig_3d(tracados, elevacao, sill_geom, dique_geom, mx, my, mz):
 def main():
     elevacao, xyz = montar_elevador()
     gdf_lito = gpd.read_file(LITOLOGIA_ATUALIZADA)
-    sill_geom = gdf_lito[gdf_lito["formacao"] == "Soleira"].geometry.union_all()
-    dique_geom = gdf_lito[gdf_lito["formacao"] == "Dique"].geometry.union_all()
+    gdf_lito = itx.rotular(gdf_lito)
+    corpos = itx.uniao_por_classe(gdf_lito)
+    gdf_lito["formacao"] = gdf_lito["unidade"]
 
     print("Montando mapa em planta...")
     mx, my = np.meshgrid(np.linspace(X_MIN, X_MAX, RESOLUCAO_MAPA), np.linspace(Y_MIN, Y_MAX, RESOLUCAO_MAPA))
@@ -595,11 +604,11 @@ def main():
         for t in info["t_vals"]:
             if info.get("fixa"):
                 xs_linha, ys_linha = info["xs"], info["ys"]
-                secao = amostrar_xy(xs_linha, ys_linha, info["s_vals"], elevacao, sill_geom, dique_geom)
+                secao = amostrar_xy(xs_linha, ys_linha, info["s_vals"], elevacao, corpos)
             else:
                 cx_linha, cy_linha = CX + t * info["px"], CY + t * info["py"]
                 secao = amostrar_linha(cx_linha, cy_linha, info["dx"], info["dy"], info["s_vals"],
-                                        elevacao, sill_geom, dique_geom)
+                                        elevacao, corpos)
                 xs_linha = cx_linha + info["s_vals"] * info["dx"]
                 ys_linha = cy_linha + info["s_vals"] * info["dy"]
             secoes_angulo.append(secao)
@@ -873,7 +882,7 @@ def main():
             fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=MARCA_CINZA_CLARO, width=1.5), showlegend=False), row=1, col=2)
         else:
             fig.add_trace(go.Scatter(
-                x=x, y=y, mode="lines", line=dict(width=2.2 if chave == "dique" else 0, color=CORES_TRACES[chave]), fill="toself",
+                x=x, y=y, mode="lines", line=dict(width=2.2 if chave.startswith("dique") else 0, color=CORES_TRACES[chave]), fill="toself",
                 fillcolor=CORES_TRACES[chave], name=NOMES_TRACES[chave], legendrank=LEGENDRANK_TRACES[chave],
             ), row=1, col=2)
 
@@ -1052,7 +1061,7 @@ def main():
                                              showlegend=False, visible=False, hoverinfo="none",
                                              xaxis=f"x{eixo}", yaxis=f"y{eixo}"))
                 else:
-                    fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(width=2.2 if chave == "dique" else 0, color=CORES_TRACES[chave]), fill="toself",
+                    fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(width=2.2 if chave.startswith("dique") else 0, color=CORES_TRACES[chave]), fill="toself",
                                              fillcolor=CORES_TRACES[chave], name=NOMES_TRACES[chave], showlegend=False,
                                              visible=False, hoverinfo="name", xaxis=f"x{eixo}", yaxis=f"y{eixo}"))
             # elementos de cada banda (estrutura / campo / geoquimica / OSM), por categoria, escondidos
@@ -1270,7 +1279,7 @@ def main():
     }})();
     """ if logo_b64 else ""
 
-    fig3d_json = montar_fig_3d(tracados_fixos, elevacao, sill_geom, dique_geom, mx, my, mz).to_json() if tracados_fixos else "null"
+    fig3d_json = montar_fig_3d(tracados_fixos, elevacao, corpos, mx, my, mz).to_json() if tracados_fixos else "null"
     post_script = f"""
     {marca_html}
     (function() {{

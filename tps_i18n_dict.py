@@ -2,6 +2,13 @@
 DICT: texto inteiro (apos trim). RX: regex (padrao, flags, substituicao com $1..). FRAG: substrings (aplicadas por ultimo)."""
 
 DICT = {
+    'Soleira Alto-Ti': 'High-Ti sill',
+    'Soleira Baixo-Ti': 'Low-Ti sill',
+    'Finger Alto-Ti': 'High-Ti finger',
+    'Dique Alto-Ti': 'High-Ti dike',
+    'Dique Baixo-Ti': 'Low-Ti dike',
+    'Dique sem classe': 'Unclassified dike',
+    'Área mapeada por classe:': 'Mapped area by class:',
     'Cota do fundo = relevo (Terrain Tiles) na boca − profundidade total. Unidades calibradas nos topos da planilha PMP/ANP (Irati, Palermo, Rio Bonito e base do Rio Bonito) para os poços do recorte que a planilha cobre; Teresina e Serra Alta não têm topo separado na fonte e seguem a tendência regional. Longe dos poços as superfícies são extrapoladas.': 'Bottom elevation = relief (Terrain Tiles) at the wellhead − total depth. Units calibrated to the tops in the PMP/ANP spreadsheet (Irati, Palermo, Rio Bonito and the base of Rio Bonito) for the cutout wells the spreadsheet covers; Teresina and Serra Alta have no separate top in the source and follow the regional trend. Far from the wells the surfaces are extrapolated.',
     # ---------------- comum ----------------
     "Criado por Afonso Henrique de Jesus": "Created by Afonso Henrique de Jesus",
@@ -175,6 +182,7 @@ RX = [
 ]
 
 FRAG = [
+    ['Soleira Alto-Ti', 'High-Ti sill'], ['Soleira Baixo-Ti', 'Low-Ti sill'], ['Finger Alto-Ti', 'High-Ti finger'], ['Dique Alto-Ti', 'High-Ti dike'], ['Dique Baixo-Ti', 'Low-Ti dike'], ['Dique sem classe', 'Unclassified dike'], ['Área mapeada por classe:', 'Mapped area by class:'],
     ["sill_diabasio_cprm", "diabase sill (CPRM)"], ["sill_diabasio", "diabase sill"], ["dique_cprm", "dike (CPRM)"],
     ["encaixante_sedimentar", "host rock (sedimentary)"], ["encaixante_rio_bonito", "host rock — Rio Bonito"],
     ["encaixante_serra_alta", "host rock — Serra Alta"], ["encaixante_teresina", "host rock — Teresina"],
